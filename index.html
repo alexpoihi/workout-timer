@@ -77,9 +77,11 @@ button{background:none;border:0;padding:0;cursor:pointer}
 .card .spine{position:absolute;left:0;top:0;bottom:0;width:3.5px;border-radius:0 4px 4px 0}
 .card .top{display:flex;align-items:flex-start;gap:10px}
 .wname{
-  flex:1;min-width:0;font-size:17.5px;font-weight:650;letter-spacing:-.25px;
-  background:none;border:0;padding:4px 6px;margin:-4px -6px;border-radius:9px;width:100%;
+  flex:1;min-width:0;font-size:15.5px;font-weight:650;letter-spacing:-.2px;
+  background:none;border:0;padding:3px 6px;margin:-3px -6px;border-radius:8px;width:100%;
 }
+.card .go-in{flex:0 0 auto;width:22px;height:22px;display:grid;place-items:center;opacity:.4}
+.card .go-in svg{width:15px;height:15px;stroke:var(--tx);stroke-width:2.4;fill:none;stroke-linecap:round;stroke-linejoin:round}
 .wname:focus{outline:none;background:rgba(34,197,94,.1);box-shadow:inset 0 0 0 1.5px rgba(34,197,94,.45)}
 .meta{display:flex;gap:7px;flex-wrap:wrap;margin-top:9px}
 .chip{
@@ -251,6 +253,16 @@ button{background:none;border:0;padding:0;cursor:pointer}
 .ctrl svg{width:19px;height:19px;stroke:currentColor;stroke-width:2.3;fill:none;stroke-linecap:round;stroke-linejoin:round}
 .ctrl.main svg{fill:currentColor;stroke:none}
 
+.flashlayer{position:absolute;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:3}
+#run.flash .flashlayer{animation:fl .42s ease-out}
+@keyframes fl{0%{opacity:.6}60%{opacity:.12}100%{opacity:0}}
+#run.flash .tnum .t{animation:flt .42s ease-out}
+@keyframes flt{0%{transform:scale(1.07)}100%{transform:scale(1)}}
+.hdname{flex:1;min-width:0;font-size:19px;font-weight:700;letter-spacing:-.4px;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:block}
+.iconbtn.snd svg{stroke:#4ade80}
+.iconbtn.snd.ping{animation:ping .5s ease-out}
+@keyframes ping{0%{transform:scale(1)}40%{transform:scale(1.22);background:rgba(34,197,94,.25)}100%{transform:scale(1)}}
 .banner{
   position:absolute;left:14px;right:14px;top:calc(var(--safeT) + 58px);
   background:rgba(0,0,0,.52);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
@@ -276,6 +288,7 @@ button{background:none;border:0;padding:0;cursor:pointer}
 <div id="app"></div>
 <div id="run">
   <div class="glow"></div>
+  <div class="flashlayer" id="rflash"></div>
   <div class="prog"><i id="rp"></i></div>
   <div class="rhd">
     <button class="x" id="rx" aria-label="End workout"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>

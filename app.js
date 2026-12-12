@@ -100,7 +100,10 @@ function mix(w){
 /* ───────── audio: beeps + call-interruption detection ───────── */
 let ac = null, acReady = false;
 function audioInit(){
-  if (ac) { if (ac.state === 'suspended') ac.resume().catch(()=>{}); return; }
+  // Tell iOS this is playback, not a notification blip: without it the
+  // hardware ringer switch silences every beep.
+  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch(e){}
+  if (ac) { if (ac.state !== 'running') ac.resume().catch(()=>{}); return; }
   const C = window.AudioContext || window.webkitAudioContext;
   if (!C) return;
   try { ac = new C(); } catch(e){ return; }
@@ -120,7 +123,8 @@ function audioInit(){
   acReady = true;
 }
 function tone(f, at, dur, vol, type){
-  if (!ac || ac.state !== 'running') return;
+  if (!ac) return;
+  if (ac.state !== 'running'){ ac.resume().catch(()=>{}); return; }
   try {
     const o = ac.createOscillator(), g = ac.createGain();
     o.type = type || 'sine'; o.frequency.value = f;
@@ -133,11 +137,12 @@ function tone(f, at, dur, vol, type){
   } catch(e){}
 }
 function cue(kind){
-  if (kind === 'count') { tone(1000, 0, 0.1, 0.22, 'triangle'); buzz(30); }
-  else if (kind === 'go')   { tone(760,0,0.1,0.26,'triangle'); tone(1140,0.1,0.26,0.3,'triangle'); buzz([0,60,50,60]); }
-  else if (kind === 'rest') { tone(620,0,0.16,0.22); tone(440,0.14,0.3,0.2); buzz(70); }
-  else if (kind === 'soft') { tone(540,0,0.26,0.2); buzz(50); }
-  else if (kind === 'done') { [523,659,784,1046].forEach((f,i)=>tone(f, i*0.13, 0.5, 0.26, 'triangle')); buzz([0,90,70,90,70,160]); }
+  if (kind === 'count') { tone(1180, 0, 0.17, 0.75, 'square'); buzz(70); }
+  else if (kind === 'go')   { tone(820,0,0.13,0.7,'square'); tone(1240,0.13,0.34,0.8,'square'); buzz([0,70,50,70]); }
+  else if (kind === 'rest') { tone(660,0,0.2,0.6,'triangle'); tone(450,0.17,0.36,0.55,'triangle'); buzz(90); }
+  else if (kind === 'soft') { tone(560,0,0.3,0.55,'triangle'); buzz(60); }
+  else if (kind === 'half') { tone(880,0,0.11,0.5,'triangle'); tone(880,0.16,0.14,0.5,'triangle'); buzz([0,45,55,45]); }
+  else if (kind === 'done') { [523,659,784,1046].forEach((f,i)=>tone(f, i*0.13, 0.5, 0.6, 'triangle')); buzz([0,90,70,90,70,160]); }
 }
 
 /* ───────── wake lock ───────── */
@@ -150,7 +155,14 @@ function wakeOff(){ try{ wl && wl.release(); }catch(e){} wl = null; }
 
 /* ───────── run state ───────── */
 /* run = { wid, name, list, i, endsAt, leftMs, paused, reason, done } */
-let run = null, raf = 0, poll = 0, lastBeep = -1, lastIdx = -1;
+let run = null, raf = 0, poll = 0, lastBeep = -1, lastIdx = -1, halfDone = false;
+const HALF_MIN = 20;          // phases shorter than this get no halfway chime
+function flash(){
+  const el = $('run');
+  el.classList.remove('flash');
+  void el.offsetWidth;        // force reflow so the animation restarts
+  el.classList.add('flash');
+}
 
 function persistRun(){
   try { run ? localStorage.setItem(LS_R, JSON.stringify(run)) : localStorage.removeItem(LS_R); } catch(e){}
@@ -161,7 +173,7 @@ function startRun(w){
   audioInit();
   run = { wid:w.id, name:w.name, list, i:0, endsAt:Date.now() + list[0].d*1000,
           leftMs:0, paused:false, reason:'', done:false };
-  lastBeep = -1; lastIdx = -1;
+  lastBeep = -1; lastIdx = -1; halfDone = false;
   persistRun(); wakeOn();
   $('run').classList.add('on');
   cue(P[list[0].t].cue);
@@ -211,7 +223,7 @@ function advance(n, manual){
   run.i = nx;
   const d = run.list[nx].d * 1000;
   if (run.paused) run.leftMs = d; else run.endsAt = Date.now() + d;
-  lastBeep = -1;
+  lastBeep = -1; halfDone = false;
   persistRun();
   if (manual) { lastIdx = nx; cue(P[run.list[nx].t].cue); }
   paint();
@@ -232,7 +244,11 @@ function sync(){
     run.i++; run.endsAt += run.list[run.i].d * 1000; jumped++;
     if (jumped > 5000) { finish(); return; }
   }
-  if (jumped){ lastBeep = -1; persistRun(); }
+  if (jumped){
+    lastBeep = -1;
+    halfDone = (run.endsAt - Date.now()) / 1000 <= run.list[run.i].d / 2;
+    persistRun();
+  }
 }
 
 function loop(){
@@ -263,11 +279,12 @@ function paint(){
   // phase transition sounds (only when fresh, so returning to the app stays quiet)
   if (!run.done && run.i !== lastIdx){
     if (ms > ph.d*1000 - 1200) cue(def.cue);
-    lastIdx = run.i; lastBeep = -1;
+    lastIdx = run.i; lastBeep = -1; halfDone = false;
   }
   if (!run.done && !run.paused){
     const w = Math.ceil(sec);
-    if (w <= 3 && w >= 1 && w !== lastBeep){ lastBeep = w; cue('count'); }
+    if (w <= 3 && w >= 1 && w !== lastBeep){ lastBeep = w; cue('count'); flash(); }
+    if (!halfDone && ph.d >= HALF_MIN && sec <= ph.d / 2){ halfDone = true; cue('half'); }
   }
   el.classList.toggle('pulse', !run.done && !run.paused && sec <= 3.2);
 
@@ -342,11 +359,21 @@ function paint(){
 /* ───────── menu + editor rendering ───────── */
 let view = { page:'menu', id:null, armed:null, open:false };
 
+let renderedPage = null, editScroll = 0;
 function render(){
   if (view.page === 'menu') renderMenu(); else renderEdit();
 }
+function keepScroll(page, draw){
+  const prev = document.querySelector('.body');
+  if (prev && renderedPage === page) editScroll = prev.scrollTop;
+  else if (renderedPage !== page) editScroll = 0;
+  draw();
+  const next = document.querySelector('.body');
+  if (next) next.scrollTop = editScroll;
+  renderedPage = page;
+}
 
-function renderMenu(){
+function renderMenu(){ keepScroll('menu', () => {
   const list = workouts.map(w => {
     const m = mix(w), t = totalSecs(w);
     const segs = Object.keys(P).filter(k => m[k]).map(k =>
@@ -357,6 +384,7 @@ function renderMenu(){
       <div class="top">
         <input class="wname" value="${esc(w.name)}" data-name="${w.id}"
                maxlength="34" spellcheck="false" aria-label="Workout name">
+        <span class="go-in"><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></span>
       </div>
       <div class="meta">
         <span class="chip"><b>${fmt(t)}</b> total</span>
@@ -367,8 +395,6 @@ function renderMenu(){
       <div class="acts">
         <button class="act go" data-go="${w.id}">
           <svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z" fill="currentColor" stroke="none"/></svg>Start</button>
-        <button class="act" data-edit="${w.id}">
-          <svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 013 3L7 19l-4 1 1-4z"/></svg>Edit</button>
         <button class="act" data-copy="${w.id}">
           <svg viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 012-2h8"/></svg>Copy</button>
         <button class="act del${view.armed===w.id?' arm':''}" data-del="${w.id}">
@@ -384,10 +410,11 @@ function renderMenu(){
     <div class="foot"><button class="btn" id="add">
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New Workout</button></div>
   </div>`;
-}
+}); }
 
 function renderEdit(){
   const w = byId(view.id); if (!w) { view.page='menu'; return render(); }
+  keepScroll('edit', () => {
   const t = totalSecs(w), m = mix(w);
   const segs = Object.keys(P).filter(k => m[k]).map(k =>
     `<i style="width:${(m[k]/t*100).toFixed(2)}%;background:${P[k].c}"></i>`).join('');
@@ -461,7 +488,13 @@ function renderEdit(){
   <div class="screen">
     <div class="hd">
       <button class="iconbtn" id="back"><svg viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></svg></button>
-      <h1 style="font-size:20px">Edit<span class="sub">Saved automatically</span></h1>
+      <h1 style="font-size:19px;min-width:0">
+        <span class="hdname" id="hdname">${esc(w.name)}</span>
+        <span class="sub">Saved automatically</span>
+      </h1>
+      <button class="iconbtn snd" id="sndtest" aria-label="Test sound">
+        <svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4zM16 9a4 4 0 010 6M19 6a8 8 0 010 12"/></svg>
+      </button>
     </div>
     <div class="body">
       <div class="summary">
@@ -490,7 +523,7 @@ function renderEdit(){
     <div class="foot"><button class="btn" id="start">
       <svg viewBox="0 0 24 24"><path d="M6 4l14 8-14 8z" fill="currentColor" stroke="none"/></svg>Start Workout</button></div>
   </div>`;
-}
+  }); }
 
 /* ───────── field maths ───────── */
 const LIMITS = { warmup:[0,3600], exercise:[1,3600], rest:[0,3600],
@@ -520,7 +553,8 @@ function setField(w, key, raw){
 /* ───────── events ───────── */
 document.addEventListener('pointerdown', () => {
   gestured = true;
-  if (run && !run.done){ audioInit(); banner(null); }
+  audioInit();
+  if (run && !run.done) banner(null);
 }, { capture:true });
 
 document.addEventListener('click', e => {
@@ -533,6 +567,21 @@ document.addEventListener('click', e => {
   }
   if (e.target.closest('#back')){ view = { page:'menu', id:null, armed:null, open:view.open }; render(); return; }
   if (e.target.closest('#start')){ const w = byId(view.id); w && startRun(w); return; }
+  if (e.target.closest('#sndtest')){
+    audioInit();
+    const b = $('sndtest');
+    b.classList.remove('ping'); void b.offsetWidth; b.classList.add('ping');
+    cue('count');
+    setTimeout(()=>cue('count'), 450);
+    setTimeout(()=>cue('count'), 900);
+    setTimeout(()=>cue('go'), 1350);
+    setTimeout(()=>{
+      if (!ac || ac.state !== 'running')
+        toast('Audio blocked \u2014 check the browser');
+      else toast('If you heard nothing, check the silent switch');
+    }, 1900);
+    return;
+  }
 
   if ((el = hit('data-go')))   { const w = byId(el.getAttribute('data-go')); w && startRun(w); return; }
   if ((el = hit('data-edit'))) {
@@ -554,6 +603,13 @@ document.addEventListener('click', e => {
     const i = workouts.findIndex(x => x.id === id);
     if (i > -1) workouts.splice(i,1);
     save(); view.armed = null; render(); toast('Deleted'); return;
+  }
+
+  if (view.page === 'menu' && (el = hit('data-id'))
+      && !e.target.closest('input') && !e.target.closest('.act')){
+    const id = el.getAttribute('data-id'), t = byId(id);
+    view = { page:'edit', id, armed:null, open: !!(t && namedCount(t)) };
+    render(); return;
   }
 
   // editor steppers
@@ -594,7 +650,10 @@ document.addEventListener('input', e => {
     if (w){ w.names[+t.getAttribute('data-exname')] = t.value.slice(0,26); save(); }
   } else if (t.id === 'ename'){
     const w = byId(view.id);
-    if (w){ w.name = t.value.slice(0,34) || 'Untitled'; save(); }
+    if (w){
+      w.name = t.value.slice(0,34) || 'Untitled'; save();
+      const h = $('hdname'); if (h) h.textContent = w.name;
+    }
   }
 });
 document.addEventListener('change', e => {
@@ -630,6 +689,8 @@ try {
   const r = JSON.parse(localStorage.getItem(LS_R) || 'null');
   if (r && Array.isArray(r.list) && r.list.length && !r.done){
     run = r; lastIdx = r.i; lastBeep = -1;
+    // only suppress the halfway chime if that point already passed while away
+    halfDone = ((run.paused ? run.leftMs : run.endsAt - Date.now()) / 1000) <= run.list[run.i].d / 2;
     $('run').classList.add('on');
     sync(); paint();
     if (!run.paused){

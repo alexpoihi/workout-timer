@@ -78,6 +78,14 @@ whole thing configurable from a single screen.
   beeps go quiet. The screen colour change and vibration still work.
 - **Sound needs one tap.** Browsers won't make noise until you've tapped; the
   Start button handles that.
-- **Countdown.** Every phase beeps at 3, 2 and 1 seconds remaining (plus a
-  vibrate and a pulsing ring), then plays a distinct transition tone: a rising
-  two-note for work, a falling two-note for rest, a four-note run at the finish.
+- **Countdown.** Every phase beeps at 3, 2 and 1 seconds remaining, flashes the
+  whole screen white on each beep, vibrates and pulses the ring. Then a distinct
+  transition tone: rising two-note for work, falling two-note for rest, a
+  four-note run at the finish.
+- **Halfway chime.** A double 880 Hz blip at the midpoint of any phase lasting
+  20 seconds or more. Change `HALF_MIN` in `app.js` to adjust that threshold.
+- **iOS silent switch.** The app sets `navigator.audioSession.type = 'playback'`
+  (Safari 16.4+) so beeps play even with the ringer switch off. On older iOS the
+  switch still mutes them — the screen flash and vibration carry on regardless.
+- **Sound test.** The speaker button in the editor's top-right plays the full
+  countdown so you can check audio before you start.
