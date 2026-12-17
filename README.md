@@ -87,5 +87,47 @@ whole thing configurable from a single screen.
 - **iOS silent switch.** The app sets `navigator.audioSession.type = 'playback'`
   (Safari 16.4+) so beeps play even with the ringer switch off. On older iOS the
   switch still mutes them — the screen flash and vibration carry on regardless.
-- **Sound test.** The speaker button in the editor's top-right plays the full
-  countdown so you can check audio before you start.
+- **Sound test.** The speaker button in the editor's top-right, and the one in
+  the Sound sheet, play the full countdown so you can check audio first.
+
+## Beeping while you're in another app
+
+The gear button on the menu opens a Sound sheet with three settings.
+
+**Mix with music** sets the audio session to `transient`, so a beep ducks your
+music for a moment and the music carries on. **Take over audio** uses
+`playback` instead: louder, works with the ringer switch off, but it stops
+other audio for the whole workout. Pick whichever your phone actually honours.
+
+**Alert me in other apps** is the one that matters for backgrounding. With it
+on, the app does two things at the start of a workout:
+
+1. Queues *every* remaining beep of the session onto the Web Audio clock with
+   absolute start times. Web Audio renders on its own thread, so these fire even
+   when the main JavaScript thread is frozen — which is exactly what happens
+   when you leave the app.
+2. Plays a looping, near-silent WAV through an `<audio>` element. iOS only keeps
+   a web app's audio session alive in the background while a media element is
+   playing, so this holds the door open.
+
+The queue is rebuilt on start, resume, skip and whenever the app returns to the
+foreground, so it self-corrects after any drift. Cap is `MAX_SCHED` beeps.
+
+### Honest limits
+
+This is the best a PWA can do, and it is not as reliable as a native app:
+
+- **iOS can still suspend the audio session.** Apple does not guarantee
+  background audio for web apps the way it does for native ones. It generally
+  survives screen-off and app-switching; it may not survive a long stretch in a
+  heavy app, or a low-power-mode kill.
+- **Whether `transient` ducks or interrupts** varies by iOS version. If music
+  stops when the first beep plays, that is the OS, not the app — try the other
+  mode.
+- **Android** suspends backgrounded audio contexts more aggressively in some
+  builds. The keep-alive track helps but does not always win.
+- **If the OS kills the page outright**, the queued beeps die with it. The timer
+  itself still recovers correctly on return, because it is timestamp-based.
+
+Turn the setting off to go back to beeping only while the app is on screen,
+which is rock solid.

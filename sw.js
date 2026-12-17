@@ -1,5 +1,5 @@
 /* Bump CACHE on every deploy or your phone will keep serving the old app. */
-const CACHE = 'interval-v3';
+const CACHE = 'interval-v4';
 const ASSETS = ['./', './index.html', './app.js', './manifest.webmanifest',
                 './icon-192.png', './icon-512.png', './icon-maskable-512.png'];
 

@@ -1,6 +1,7 @@
 /* Interval — offline workout timer. All state is local. */
 'use strict';
 
+const LS_P = 'interval.prefs.v1';
 const LS_W = 'interval.workouts.v2';
 const LS_R = 'interval.run.v2';
 
@@ -97,21 +98,67 @@ function mix(w){
   return m;
 }
 
+/* ───────── prefs ───────── */
+let prefs = { mode:'mix', bg:true };
+function loadPrefs(){
+  try { Object.assign(prefs, JSON.parse(localStorage.getItem(LS_P) || '{}')); } catch(e){}
+}
+function savePrefs(){ try{ localStorage.setItem(LS_P, JSON.stringify(prefs)); }catch(e){} }
+
 /* ───────── audio: beeps + call-interruption detection ───────── */
 let ac = null, acReady = false;
+
+/* A near-silent looping track. iOS only keeps a web app's audio alive in the
+   background while a media element is actually playing, so this holds the
+   session open; the beeps themselves are scheduled on the audio thread. */
+let keeper = null;
+function silentTrack(){
+  const sr = 8000, n = sr * 2, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const txt = (o, str) => { for (let i=0;i<str.length;i++) v.setUint8(o+i, str.charCodeAt(i)); };
+  txt(0,'RIFF'); v.setUint32(4, 36 + n*2, true); txt(8,'WAVEfmt ');
+  v.setUint32(16,16,true); v.setUint16(20,1,true); v.setUint16(22,1,true);
+  v.setUint32(24,sr,true); v.setUint32(28,sr*2,true); v.setUint16(32,2,true); v.setUint16(34,16,true);
+  txt(36,'data'); v.setUint32(40, n*2, true);
+  // ±1 LSB at about 8 Hz: below the speaker's range, but not digital silence
+  for (let i=0;i<n;i++) v.setInt16(44+i*2, (i % 1000 < 500) ? 1 : -1, true);
+  return URL.createObjectURL(new Blob([buf], { type:'audio/wav' }));
+}
+function keepAliveOn(){
+  if (!prefs.bg) return;
+  try {
+    if (!keeper){
+      keeper = document.createElement('audio');
+      keeper.src = silentTrack();
+      keeper.loop = true; keeper.preload = 'auto';
+      keeper.setAttribute('playsinline', '');
+      keeper.setAttribute('webkit-playsinline', '');
+      keeper.id = 'keeper';
+      keeper.style.cssText = 'position:absolute;width:0;height:0;opacity:0;pointer-events:none';
+      document.body.appendChild(keeper);   // iOS treats an in-document element more reliably
+    }
+    const pr = keeper.play();
+    if (pr && pr.catch) pr.catch(()=>{});
+  } catch(e){}
+}
+function keepAliveOff(){ try{ keeper && keeper.pause(); }catch(e){} }
 function audioInit(){
-  // Tell iOS this is playback, not a notification blip: without it the
-  // hardware ringer switch silences every beep.
-  try { if (navigator.audioSession) navigator.audioSession.type = 'playback'; } catch(e){}
+  // 'transient' ducks other audio for the length of a beep and lets it resume;
+  // 'playback' is louder and ignores the ringer switch but stops other audio.
+  try {
+    if (navigator.audioSession)
+      navigator.audioSession.type = (prefs.mode === 'solo') ? 'playback' : 'transient';
+  } catch(e){}
   if (ac) { if (ac.state !== 'running') ac.resume().catch(()=>{}); return; }
   const C = window.AudioContext || window.webkitAudioContext;
   if (!C) return;
   try { ac = new C(); } catch(e){ return; }
   ac.onstatechange = () => {
-    // iOS reports 'interrupted' for phone calls / Siri / alarms.
-    if (ac.state === 'interrupted' || (ac.state === 'suspended' && acReady && run && !run.paused)) {
-      interrupt();
-    }
+    // 'interrupted' is iOS's explicit call / Siri / alarm state — always pause.
+    // A plain 'suspended' while the page is hidden is just backgrounding, and
+    // must NOT pause the workout.
+    if (ac.state === 'interrupted'){ interrupt(); return; }
+    if (ac.state === 'suspended' && acReady && run && !run.paused
+        && document.visibilityState === 'visible') interrupt();
   };
   // Unlock with a silent blip inside the user gesture.
   try {
@@ -136,6 +183,56 @@ function tone(f, at, dur, vol, type){
     o.start(t0); o.stop(t0 + dur + 0.03);
   } catch(e){}
 }
+let sched = [], preScheduled = false;
+function clearSched(){
+  sched.forEach(o => { try{ o.stop(); }catch(e){} });
+  sched = []; preScheduled = false;
+}
+function toneAt(f, when, dur, vol, type){
+  if (!ac || ac.state !== 'running') return;
+  try {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.type = type || 'sine'; o.frequency.value = f;
+    g.gain.setValueAtTime(0.0001, when);
+    g.gain.exponentialRampToValueAtTime(vol, when + 0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, when + dur);
+    o.connect(g); g.connect(ac.destination);
+    o.start(when); o.stop(when + dur + 0.04);
+    sched.push(o);
+  } catch(e){}
+}
+const CUES = {
+  count: [[1180,0,0.17,0.75,'square']],
+  go:    [[820,0,0.13,0.7,'square'],[1240,0.13,0.34,0.8,'square']],
+  rest:  [[660,0,0.2,0.6,'triangle'],[450,0.17,0.36,0.55,'triangle']],
+  soft:  [[560,0,0.3,0.55,'triangle']],
+  half:  [[880,0,0.11,0.5,'triangle'],[880,0.16,0.14,0.5,'triangle']],
+  done:  [[523,0,0.5,0.6,'triangle'],[659,0.13,0.5,0.6,'triangle'],
+          [784,0.26,0.5,0.6,'triangle'],[1046,0.39,0.5,0.6,'triangle']]
+};
+function cueAt(kind, when){
+  (CUES[kind] || []).forEach(a => toneAt(a[0], when + a[1], a[2], a[3], a[4]));
+}
+
+/* Queue every remaining beep of the workout onto the audio thread, which keeps
+   running even when the main JavaScript thread is frozen in the background. */
+const MAX_SCHED = 420;
+function scheduleRun(){
+  clearSched();
+  if (!prefs.bg || !ac || ac.state !== 'running' || !run || run.paused || run.done) return;
+  const now = ac.currentTime;
+  let tEnd = (run.endsAt - Date.now()) / 1000;   // seconds from now to end of current phase
+  for (let i = run.i; i < run.list.length && sched.length < MAX_SCHED; i++){
+    const ph = run.list[i], tStart = tEnd - ph.d;
+    if (i > run.i) cueAt(P[ph.t].cue, now + tStart);
+    if (ph.d >= HALF_MIN && tStart + ph.d / 2 > 0.08) cueAt('half', now + tStart + ph.d / 2);
+    [3,2,1].forEach(k => { if (tEnd - k > 0.08) cueAt('count', now + tEnd - k); });
+    if (i + 1 < run.list.length) tEnd += run.list[i+1].d;
+    else cueAt('done', now + tEnd);
+  }
+  preScheduled = sched.length > 0;
+}
+
 function cue(kind){
   if (kind === 'count') { tone(1180, 0, 0.17, 0.75, 'square'); buzz(70); }
   else if (kind === 'go')   { tone(820,0,0.13,0.7,'square'); tone(1240,0.13,0.34,0.8,'square'); buzz([0,70,50,70]); }
@@ -174,14 +271,15 @@ function startRun(w){
   run = { wid:w.id, name:w.name, list, i:0, endsAt:Date.now() + list[0].d*1000,
           leftMs:0, paused:false, reason:'', done:false };
   lastBeep = -1; lastIdx = -1; halfDone = false;
-  persistRun(); wakeOn();
+  persistRun(); wakeOn(); keepAliveOn();
   $('run').classList.add('on');
   cue(P[list[0].t].cue);
   lastIdx = 0;
+  scheduleRun();
   loop();
 }
 function endRun(){
-  run = null; persistRun(); wakeOff();
+  run = null; persistRun(); wakeOff(); clearSched(); keepAliveOff();
   cancelAnimationFrame(raf); clearInterval(poll); poll = 0;
   $('run').classList.remove('on');
   $('run').classList.remove('pulse');
@@ -196,6 +294,7 @@ function pause(reason){
   if (!run || run.paused || run.done) return;
   run.leftMs = Math.max(0, run.endsAt - Date.now());
   run.paused = true; run.reason = reason || 'user';
+  clearSched();
   persistRun(); paint();
   if (reason === 'call') banner('Paused', 'Interrupted by a call or another app. Tap Resume when you’re ready.');
 }
@@ -204,7 +303,8 @@ function resume(){
   audioInit();
   run.endsAt = Date.now() + run.leftMs;
   run.paused = false; run.reason = '';
-  persistRun(); banner(null); paint(); loop();
+  keepAliveOn();
+  persistRun(); banner(null); scheduleRun(); paint(); loop();
 }
 function interrupt(){ pause('call'); }
 function banner(k, msg){
@@ -225,13 +325,15 @@ function advance(n, manual){
   if (run.paused) run.leftMs = d; else run.endsAt = Date.now() + d;
   lastBeep = -1; halfDone = false;
   persistRun();
-  if (manual) { lastIdx = nx; cue(P[run.list[nx].t].cue); }
+  if (manual) { lastIdx = nx; cue(P[run.list[nx].t].cue); scheduleRun(); }
   paint();
 }
 function finish(){
   run.done = true; run.paused = true; run.leftMs = 0;
-  persistRun(); wakeOff();
-  cue('done');
+  persistRun(); wakeOff(); keepAliveOff();
+  const had = preScheduled;
+  clearSched();
+  if (!had) cue('done');
   paint();
 }
 
@@ -278,13 +380,20 @@ function paint(){
 
   // phase transition sounds (only when fresh, so returning to the app stays quiet)
   if (!run.done && run.i !== lastIdx){
-    if (ms > ph.d*1000 - 1200) cue(def.cue);
+    if (ms > ph.d*1000 - 1200 && !preScheduled) cue(def.cue);
     lastIdx = run.i; lastBeep = -1; halfDone = false;
   }
   if (!run.done && !run.paused){
     const w = Math.ceil(sec);
-    if (w <= 3 && w >= 1 && w !== lastBeep){ lastBeep = w; cue('count'); flash(); }
-    if (!halfDone && ph.d >= HALF_MIN && sec <= ph.d / 2){ halfDone = true; cue('half'); }
+    if (w <= 3 && w >= 1 && w !== lastBeep){
+      lastBeep = w;
+      if (!preScheduled) cue('count');
+      flash();
+    }
+    if (!halfDone && ph.d >= HALF_MIN && sec <= ph.d / 2){
+      halfDone = true;
+      if (!preScheduled) cue('half');
+    }
   }
   el.classList.toggle('pulse', !run.done && !run.paused && sec <= 3.2);
 
@@ -405,7 +514,12 @@ function renderMenu(){ keepScroll('menu', () => {
 
   $('app').innerHTML = `
   <div class="screen">
-    <div class="hd"><h1>Workouts<span class="sub">${workouts.length} saved &middot; works offline</span></h1></div>
+    <div class="hd">
+      <h1>Workouts<span class="sub">${workouts.length} saved &middot; works offline</span></h1>
+      <button class="iconbtn" id="gear" aria-label="Sound settings">
+        <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.6 1.6 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.6 1.6 0 00-1.8-.3 1.6 1.6 0 00-1 1.5V21a2 2 0 11-4 0v-.1A1.6 1.6 0 008 19.4a1.6 1.6 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.6 1.6 0 00.3-1.8 1.6 1.6 0 00-1.5-1H2a2 2 0 110-4h.1A1.6 1.6 0 004.6 8a1.6 1.6 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.6 1.6 0 001.8.3H9a1.6 1.6 0 001-1.5V2a2 2 0 114 0v.1a1.6 1.6 0 001 1.5 1.6 1.6 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.6 1.6 0 00-.3 1.8V9a1.6 1.6 0 001.5 1H22a2 2 0 110 4h-.1a1.6 1.6 0 00-1.5 1z"/></svg>
+      </button>
+    </div>
     <div class="body">${list || `<div class="empty"><div class="big">&#9201;</div><p>No workouts yet.<br>Tap below to build your first one.</p></div>`}</div>
     <div class="foot"><button class="btn" id="add">
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>New Workout</button></div>
@@ -550,6 +664,15 @@ function setField(w, key, raw){
   save(); return true;
 }
 
+function paintSheet(){
+  document.querySelectorAll('[data-mode]').forEach(el =>
+    el.classList.toggle('on', el.getAttribute('data-mode') === prefs.mode));
+  const bg = document.querySelector('[data-bg]');
+  if (bg) bg.classList.toggle('on', !!prefs.bg);
+}
+function openSheet(){ paintSheet(); $('sheet').classList.add('on'); audioInit(); }
+function closeSheet(){ $('sheet').classList.remove('on'); }
+
 /* ───────── events ───────── */
 document.addEventListener('pointerdown', () => {
   gestured = true;
@@ -567,10 +690,24 @@ document.addEventListener('click', e => {
   }
   if (e.target.closest('#back')){ view = { page:'menu', id:null, armed:null, open:view.open }; render(); return; }
   if (e.target.closest('#start')){ const w = byId(view.id); w && startRun(w); return; }
-  if (e.target.closest('#sndtest')){
+  if (e.target.closest('#gear')){ openSheet(); return; }
+  if (e.target.closest('#sheetdone') || e.target.closest('[data-closesheet]')){ closeSheet(); return; }
+  if ((el = hit('data-mode'))){
+    prefs.mode = el.getAttribute('data-mode'); savePrefs();
+    ac = null; acReady = false; audioInit();      // the session type is set at creation
+    paintSheet(); if (run && !run.paused && !run.done) scheduleRun();
+    return;
+  }
+  if (e.target.closest('[data-bg]')){
+    prefs.bg = !prefs.bg; savePrefs(); paintSheet();
+    if (prefs.bg){ keepAliveOn(); if (run && !run.paused && !run.done) scheduleRun(); }
+    else { keepAliveOff(); clearSched(); }
+    return;
+  }
+  if (e.target.closest('#sheettest') || e.target.closest('#sndtest')){
     audioInit();
     const b = $('sndtest');
-    b.classList.remove('ping'); void b.offsetWidth; b.classList.add('ping');
+    if (b){ b.classList.remove('ping'); void b.offsetWidth; b.classList.add('ping'); }
     cue('count');
     setTimeout(()=>cue('count'), 450);
     setTimeout(()=>cue('count'), 900);
@@ -680,10 +817,11 @@ document.addEventListener('visibilitychange', () => {
     ac.resume().then(() => { if (ac.state === 'running') resume(); }).catch(()=>{});
   }
   sync(); paint();
-  if (!run.paused && !run.done) loop();
+  if (!run.paused && !run.done){ keepAliveOn(); scheduleRun(); loop(); }
 });
 
 /* ───────── boot ───────── */
+loadPrefs();
 load();
 try {
   const r = JSON.parse(localStorage.getItem(LS_R) || 'null');

@@ -274,6 +274,31 @@ button{background:none;border:0;padding:0;cursor:pointer}
 @keyframes drop{from{transform:translateY(-14px);opacity:0}to{transform:translateY(0);opacity:1}}
 .banner b{display:block;font-size:11px;letter-spacing:1.2px;text-transform:uppercase;opacity:.65;margin-bottom:3px}
 
+.sheetwrap{position:fixed;inset:0;z-index:70;display:none}
+.sheetwrap.on{display:block}
+.sheetbg{position:absolute;inset:0;background:rgba(0,0,0,.6);backdrop-filter:blur(3px);animation:fadein .2s}
+@keyframes fadein{from{opacity:0}to{opacity:1}}
+.sheet{
+  position:absolute;left:0;right:0;bottom:0;background:#141926;
+  border-radius:26px 26px 0 0;border-top:1px solid rgba(255,255,255,.1);
+  padding:10px 18px calc(var(--safeB) + 18px);animation:up .3s cubic-bezier(.2,1,.3,1);
+  max-height:88vh;overflow-y:auto;
+}
+@keyframes up{from{transform:translateY(100%)}to{transform:translateY(0)}}
+.grab{width:38px;height:4px;border-radius:3px;background:rgba(255,255,255,.2);margin:0 auto 14px}
+.sheet h3{margin:0 0 12px;font-size:12px;font-weight:700;letter-spacing:1.2px;color:var(--dim2);text-transform:uppercase}
+.opt{display:flex;align-items:flex-start;gap:12px;padding:13px 14px;border-radius:15px;
+  background:var(--card);border:1px solid var(--line);margin-bottom:9px;transition:all .15s}
+.opt.on{background:rgba(34,197,94,.1);border-color:rgba(34,197,94,.35)}
+.opt:active{transform:scale(.985)}
+.optx{flex:1;min-width:0}
+.optx b{display:block;font-size:15px;font-weight:650;letter-spacing:-.15px}
+.optx i{display:block;font-size:12.5px;font-style:normal;color:var(--dim2);margin-top:3px;line-height:1.45}
+.tick{width:24px;height:24px;flex:0 0 auto;border-radius:50%;border:1.5px solid rgba(255,255,255,.18);
+  display:grid;place-items:center;margin-top:2px}
+.opt.on .tick{background:var(--acc);border-color:var(--acc)}
+.tick svg{width:13px;height:13px;stroke:#04210f;stroke-width:3;fill:none;stroke-linecap:round;stroke-linejoin:round;opacity:0}
+.opt.on .tick svg{opacity:1}
 .toast{
   position:fixed;left:50%;bottom:calc(var(--safeB) + 26px);transform:translate(-50%,16px);
   background:rgba(22,27,40,.97);backdrop-filter:blur(12px);border:1px solid var(--line);
@@ -309,6 +334,27 @@ button{background:none;border:0;padding:0;cursor:pointer}
       <button class="ctrl main" id="rpause"></button>
       <button class="ctrl" id="rskip">Skip <svg viewBox="0 0 24 24"><path d="M5 4l9 8-9 8zM19 4v16"/></svg></button>
     </div>
+  </div>
+</div>
+<div class="sheetwrap" id="sheet">
+  <div class="sheetbg" data-closesheet="1"></div>
+  <div class="sheet">
+    <div class="grab"></div>
+    <h3>Sound</h3>
+    <div class="opt" data-mode="mix">
+      <div class="optx"><b>Mix with music</b><i>Beeps duck your music for a moment, then it carries on. Needs the ringer switch ON.</i></div>
+      <div class="tick"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg></div>
+    </div>
+    <div class="opt" data-mode="solo">
+      <div class="optx"><b>Take over audio</b><i>Loudest and works with the ringer switch off, but pauses music while the workout runs.</i></div>
+      <div class="tick"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg></div>
+    </div>
+    <div class="opt" data-bg="1">
+      <div class="optx"><b>Alert me in other apps</b><i>Schedules every beep in advance so they still fire while you are in another app or the screen is off.</i></div>
+      <div class="tick"><svg viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg></div>
+    </div>
+    <button class="btn sec" id="sheettest" style="margin-top:14px">Test the countdown</button>
+    <button class="btn" id="sheetdone" style="margin-top:10px">Done</button>
   </div>
 </div>
 <div class="toast" id="toast"></div>
